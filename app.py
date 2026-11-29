@@ -3229,22 +3229,32 @@ with tab_sel:
 
         if st.button("▶️ FST global + pairwise", key="btn_fst"):
             with st.spinner("FST..."):
-                st.session_state["fst_global"] = fst_global_wc(gt_f, labels)
-                M, pops = fst_pairwise(gt_f, labels)
-                st.session_state["fst_M"] = M
-                st.session_state["fst_pops"] = pops
-        if "fst_global" in st.session_state:
+                try:
+                    fst_glob = fst_global_wc(gt_f, labels)
+                    M, pops = fst_pairwise(gt_f, labels)
+                    # On sauvegarde uniquement si tout a réussi
+                    st.session_state["fst_global"] = fst_glob
+                    st.session_state["fst_M"] = M
+                    st.session_state["fst_pops"] = pops
+                except Exception as e:
+                    st.error(f"Erreur FST : {e}")
+                    
+        if "fst_M" in st.session_state and "fst_pops" in st.session_state:
             st.metric("FST global (WC84)",
-                      f"{st.session_state['fst_global']:.4f}")
+                      f"{st.session_state.get('fst_global', np.nan):.4f}")
             st.plotly_chart(plot_fst_heatmap(st.session_state["fst_M"],
                                               st.session_state["fst_pops"]),
                             use_container_width=True)
 
         if st.button("▶️ FST fenêtré + outliers", key="btn_fstw"):
             with st.spinner("Fenêtres FST..."):
-                win = windowed_fst(gt_f, snp_f, labels, w=50, step=25)
-                win = detect_outliers(win, z_thr=3.0)
-                st.session_state["win_fst"] = win
+                try:
+                    win = windowed_fst(gt_f, snp_f, labels, w=50, step=25)
+                    win = detect_outliers(win, z_thr=3.0)
+                    st.session_state["win_fst"] = win
+                except Exception as e:
+                    st.error(f"Erreur FST fenêtré : {e}")
+                    
         if "win_fst" in st.session_state:
             st.plotly_chart(plot_manhattan_fst(st.session_state["win_fst"]),
                             use_container_width=True)
@@ -3254,9 +3264,15 @@ with tab_sel:
         st.markdown("### 📉 Tajima's D")
         if st.button("▶️ Tajima's D", key="btn_taj"):
             with st.spinner("Tajima..."):
-                st.session_state["tajima_global"] = tajimas_global_per_pop(gt_f, labels)
-                st.session_state["tajima_scan"] = tajimas_scan(gt_f, snp_f, w=25, step=10)
-        if "tajima_global" in st.session_state:
+                try:
+                    tg = tajimas_global_per_pop(gt_f, labels)
+                    ts = tajimas_scan(gt_f, snp_f, w=25, step=10)
+                    st.session_state["tajima_global"] = tg
+                    st.session_state["tajima_scan"] = ts
+                except Exception as e:
+                    st.error(f"Erreur Tajima : {e}")
+                    
+        if "tajima_global" in st.session_state and "tajima_scan" in st.session_state:
             st.dataframe(st.session_state["tajima_global"], use_container_width=True)
             st.plotly_chart(plot_tajima_scan(st.session_state["tajima_scan"]),
                             use_container_width=True)
