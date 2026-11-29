@@ -1,25 +1,6 @@
 
 Helixa Genomics Pipeline v25.0
 
-TITRE (papier) : Structure génétique de huit populations de dromadaire
-                 algériens : analyse SNP par puce Axiom 60K.
-
-
-
-MOTS-CLÉS      : puce SNP Axiom 60K, structure génétique, Algérie,
-                 Camelus dromedarius, hétérozygotie, effet de père,
-                 Tajima's D, Shannon, Ne, LD, iHS.
-
-ARCHITECTURE :
-  gt_filt   → ROH, Ne, LD, Tajima, Shannon, FST, CSS, iHS, GWAS, export
-  gt_pruned → PCA, MDS, KING, NMF/ADMIXTURE, GRM, PCs, GBLUP
-Seuil minimal post-élagage : 5000 SNPs (relâchement auto).
-
-RÉFÉRENCES CLÉS (à citer dans le manuscrit) :
-  - Gaouar S. et al. (multiples travaux sur dromadaire algérien)
-  - Autres références à intégrer : voir section Discussion du manuscrit.
-═══════════════════════════════════════════════════════════════════════════════
-"""
 import gzip, io, warnings, zipfile, gc, hashlib, json, time, re, os, shutil, subprocess, tempfile
 from collections import Counter
 from io import BytesIO
