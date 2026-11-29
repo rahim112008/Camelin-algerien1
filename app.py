@@ -1,5 +1,5 @@
 
-🧬 Helixa Genomics Pipeline v25.0
+Helixa Genomics Pipeline v25.0
 ═══════════════════════════════════════════════════════════════════════════════
 TITRE (papier) : Structure génétique de huit populations de dromadaire
                  algériens : analyse SNP par puce Axiom 60K.
