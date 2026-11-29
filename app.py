@@ -2435,21 +2435,27 @@ def plot_ld_decay(ld_df):
     return fig
 
 def plot_ne_curves(ne_results):
-    """Ne pour chaque population (8 courbes)."""
+    """Ne pour chaque population (8 courbes) - Version corrigée sans les artefacts récents."""
     fig = go.Figure()
     cmap = px.colors.qualitative.Bold
     for i, (pop, res) in enumerate(ne_results.items()):
         df = res.get("Ne_df")
         if df is None or df.empty:
             continue
-        fig.add_trace(go.Scatter(x=df["GenAgo"], y=df["Ne"],
+        
+        # On ignore les 100 premières générations (artefacts mathématiques)
+        df_clean = df[df["GenAgo"] > 100].copy()
+        
+        fig.add_trace(go.Scatter(x=df_clean["GenAgo"], y=df_clean["Ne"],
                                  mode="lines+markers",
                                  name=f"{pop} (n={res.get('n_ind',0)})",
                                  line=dict(color=cmap[i % len(cmap)], width=2)))
+                                 
     fig.update_layout(height=450, template="plotly_dark",
                      title="Ne par population — 8 populations algériennes",
                      xaxis_title="Générations passées",
-                     yaxis_title="Ne (taille efficace)")
+                     yaxis_title="Ne (taille efficace)",
+                     yaxis_type="log") # Échelle logarithmique pour bien voir les différences
     return fig
 
 # ═══════════════════════════════════════════════════════════════════════════
