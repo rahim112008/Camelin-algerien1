@@ -1,6 +1,4 @@
-
-Helixa Genomics Pipeline v25.0
-
+# --- Interface & Visualisation ---
 import gzip, io, warnings, zipfile, gc, hashlib, json, time, re, os, shutil, subprocess, tempfile
 from collections import Counter
 from io import BytesIO
