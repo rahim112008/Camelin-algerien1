@@ -1,4 +1,4 @@
-"""
+
 🧬 Helixa Genomics Pipeline v25.0
 ═══════════════════════════════════════════════════════════════════════════════
 TITRE (papier) : Structure génétique de huit populations de dromadaire
@@ -2282,9 +2282,9 @@ def run_enrichment(gene_list, gene_sets=None, organism="Human", outdir=None):
     except Exception:
         return pd.DataFrame()
 
-  """
+  
 Helixa v25 — PARTIE 3 : Visualisations Plotly + SNP map avant/après pruning
-"""
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 🗺️ SNP MAP avant/après pruning (NOUVEAU — demande explicite du prof)
