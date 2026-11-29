@@ -3417,8 +3417,8 @@ with tab_top:
 with tab_annot:
     st.markdown("## 🧬 Annotation (GFF3 + VEP)")
     
-    # --- Section GFF3 ---
-    gff_file = st.file_uploader("GFF3 (optionnel)",
+    # --- Section GFF3 (Optionnel) ---
+    gff_file = st.file_uploader("Fichier GFF3 (optionnel)",
                                  type=["gff","gff3","txt","gz"],
                                  key="gff_up")
     if gff_file is not None:
@@ -3434,34 +3434,82 @@ with tab_annot:
     # --- Section VEP Ensembl ---
     st.markdown(f"### 🔬 VEP Ensembl — `{vep_species}` (taxon {taxon})")
     
-    if st.button("▶️ VEP sur Top-20", key="btn_vep") and "css_df" in st.session_state:
-        top = st.session_state["css_df"].head(20)
-        snp_f = st.session_state.get("snp_filt", st.session_state.get("snp_df"))
-        
-        items = []
-        for _, row in top.iterrows():
-            if "CHR" in row and "BP" in row:
-                # Trouver l'allèle A1 dans le fichier SNP pour le format VEP
-                allele = "N"
-                if snp_f is not None and not snp_f.empty:
-                    match = snp_f[snp_f["SNP"] == row["SNP"]]
-                    if not match.empty and "A1" in match.columns:
-                        allele = str(match["A1"].values[0])
-                
-                # Format VEP strict : "CHR POS POS 1/ALLELE"
-                region_str = f"{str(row['CHR'])} {int(row['BP'])} {int(row['BP'])} 1/{allele}"
-                items.append((row["SNP"], "region", region_str))
-                
-        if items:
-            with st.spinner("Interrogation de l'API Ensembl (peut prendre 10 secondes)..."):
-                vep_res = run_vep_api(items, vep_species)
-                if not vep_res.empty:
-                    st.session_state["vep"] = vep_res
-                    st.dataframe(vep_res, use_container_width=True)
-                else:
-                    st.warning("Aucune réponse de l'API. Réessayez dans quelques instants.")
-        else:
-            st.warning("Impossible de construire les requêtes (positions manquantes).")
+    if "css_df" not in st.session_state:
+        st.warning("Veuillez d'abord lancer le CSS dans l'onglet 'Sélection'.")
+    else:
+        if st.button("▶️ Lancer VEP sur le Top-20", key="btn_vep_direct"):
+            top = st.session_state["css_df"].head(20)
+            snp_f = st.session_state.get("snp_filt", st.session_state.get("snp_df"))
+            
+            variants = []
+            for _, row in top.iterrows():
+                if "CHR" in row and "BP" in row:
+                    a1, a2 = "A", "G" # Valeurs par défaut si non trouvées
+                    if snp_f is not None and not snp_f.empty:
+                        match = snp_f[snp_f["SNP"] == row["SNP"]]
+                        if not match.empty:
+                            val_a1 = str(match["A1"].values[0])
+                            val_a2 = str(match["A2"].values[0])
+                            # VEP n'accepte que les vraies bases (A, C, G, T, N)
+                            if val_a1 in ["A","C","G","T","N"]: a1 = val_a1
+                            if val_a2 in ["A","C","G","T","N"]: a2 = val_a2
+                    
+                    # Format exact attendu par Ensembl : "CHR START END REF/ALT"
+                    var_str = f"{str(row['CHR'])} {int(row['BP'])} {int(row['BP'])} {a1}/{a2}"
+                    variants.append((row["SNP"], var_str))
+            
+            if variants:
+                with st.spinner("Interrogation de l'API Ensembl..."):
+                    url = f"https://rest.ensembl.org/vep/{vep_species}/region?regulatory=1"
+                    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+                    payload = {"variants": [v for _, v in variants]}
+                    
+                    try:
+                        r = requests.post(url, headers=headers, json=payload, timeout=60)
+                        
+                        if r.status_code == 200:
+                            results = []
+                            for item in r.json():
+                                # Récupérer le nom du SNP original
+                                sid = item.get("input", "N/A").split()[0] 
+                                # Trouver à quel SNP original ça correspond
+                                original_snp = next((s for s, v in variants if v.startswith(sid + " ")), sid)
+                                
+                                if item.get("transcript_consequences"):
+                                    cons = sorted(item["transcript_consequences"],
+                                                  key=lambda x: {"HIGH":4,"MODERATE":3,"LOW":2,"MODIFIER":1}.get(x.get("impact","MODIFIER"),0),
+                                                  reverse=True)[0]
+                                    results.append({
+                                        "SNP": original_snp,
+                                        "GENE": cons.get("gene_symbol", cons.get("gene_id", "N/A")),
+                                        "CONSEQUENCE": ", ".join(cons.get("consequence_terms", ["N/A"])),
+                                        "IMPACT": cons.get("impact", "N/A"),
+                                        "SIFT": cons.get("sift_prediction", "N/A")
+                                    })
+                                else:
+                                    results.append({
+                                        "SNP": original_snp,
+                                        "GENE": "Intergénique / Non-codant",
+                                        "CONSEQUENCE": item.get("most_severe_consequence", "N/A"),
+                                        "IMPACT": "MODIFIER",
+                                        "SIFT": "N/A"
+                                    })
+                            
+                            if results:
+                                df_vep = pd.DataFrame(results)
+                                st.session_state["vep"] = df_vep
+                                st.success("✅ Annotation réussie !")
+                                st.dataframe(df_vep, use_container_width=True)
+                            else:
+                                st.warning("L'API a répondu, mais aucun gène n'a été trouvé pour ces positions.")
+                        else:
+                            st.error(f"⚠️ Erreur API Ensembl (Code {r.status_code}).")
+                            st.info("💡 **Solution de secours :** Copiez les coordonnées ci-dessous et collez-les sur le site web d'Ensembl VEP (https://www.ensembl.org/Tools/VEP).")
+                            # Afficher les variants pour copier-coller manuel
+                            st.code("\n".join([v for _, v in variants]), language="text")
+                            
+                    except Exception as e:
+                        st.error(f"Erreur de connexion : {e}")
 
 # ───────────────────────────────────────────────────────────────────────────
 # TAB 9 — EXPORT
