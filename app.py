@@ -1305,8 +1305,8 @@ def compute_ihs(gt, snp_df, min_maf=0.05, max_extend_kb=500):
                                 "left", max_extend_kb * 1000)
         if len(dr) < 3 or len(dl) < 3:
             continue
-        iHH_r = float(np.trapz(ehh_r, dr))
-        iHH_l = float(np.trapz(ehh_l, dl))
+        iHH_r = float(np.trapezoid(ehh_r, dr))
+        iHH_l = float(np.trapezoid(ehh_l, dl))
         if iHH_r > 0 and iHH_l > 0:
             ihs = np.log(iHH_r / iHH_l)
             results.append({"SNP": snp["SNP"].iloc[j], "CHR": str(chr_j),
