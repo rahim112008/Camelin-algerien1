@@ -3416,6 +3416,8 @@ with tab_top:
 # ───────────────────────────────────────────────────────────────────────────
 with tab_annot:
     st.markdown("## 🧬 Annotation (GFF3 + VEP)")
+    
+    # --- Section GFF3 ---
     gff_file = st.file_uploader("GFF3 (optionnel)",
                                  type=["gff","gff3","txt","gz"],
                                  key="gff_up")
@@ -3429,16 +3431,37 @@ with tab_annot:
             except Exception as e:
                 st.error(f"Erreur : {e}")
 
+    # --- Section VEP Ensembl ---
     st.markdown(f"### 🔬 VEP Ensembl — `{vep_species}` (taxon {taxon})")
+    
     if st.button("▶️ VEP sur Top-20", key="btn_vep") and "css_df" in st.session_state:
         top = st.session_state["css_df"].head(20)
-        items = [(row["SNP"], "region",
-                 f"{row['CHR']} {int(row['BP'])} {int(row['BP'])} 1/1")
-                 for _, row in top.iterrows() if "CHR" in row and "BP" in row]
+        snp_f = st.session_state.get("snp_filt", st.session_state.get("snp_df"))
+        
+        items = []
+        for _, row in top.iterrows():
+            if "CHR" in row and "BP" in row:
+                # Trouver l'allèle A1 dans le fichier SNP pour le format VEP
+                allele = "N"
+                if snp_f is not None and not snp_f.empty:
+                    match = snp_f[snp_f["SNP"] == row["SNP"]]
+                    if not match.empty and "A1" in match.columns:
+                        allele = str(match["A1"].values[0])
+                
+                # Format VEP strict : "CHR POS POS 1/ALLELE"
+                region_str = f"{str(row['CHR'])} {int(row['BP'])} {int(row['BP'])} 1/{allele}"
+                items.append((row["SNP"], "region", region_str))
+                
         if items:
-            with st.spinner("VEP..."):
-                st.session_state["vep"] = run_vep_api(items, vep_species)
-                st.dataframe(st.session_state["vep"], use_container_width=True)
+            with st.spinner("Interrogation de l'API Ensembl (peut prendre 10 secondes)..."):
+                vep_res = run_vep_api(items, vep_species)
+                if not vep_res.empty:
+                    st.session_state["vep"] = vep_res
+                    st.dataframe(vep_res, use_container_width=True)
+                else:
+                    st.warning("Aucune réponse de l'API. Réessayez dans quelques instants.")
+        else:
+            st.warning("Impossible de construire les requêtes (positions manquantes).")
 
 # ───────────────────────────────────────────────────────────────────────────
 # TAB 9 — EXPORT
