@@ -2629,7 +2629,6 @@ Helixa v25 — PARTIE 4 (COMPLÈTE ET DÉFINITIVE) : Interface Streamlit
 # HELPERS — Conversion Axiom → matrice pipeline
 # ═══════════════════════════════════════════════════════════════════════════
 def axiom_to_pipeline(names, gts, n_snps, prefix="AX"):
-    """Convertit la sortie de parse_axiom → (gt, ind_df, snp_df)."""
     n_ind = len(names)
     gt = np.full((n_ind, n_snps), np.nan, dtype=np.float32)
     a1_out, a2_out = [], []
@@ -2637,7 +2636,7 @@ def axiom_to_pipeline(names, gts, n_snps, prefix="AX"):
         pairs = [gts[i][j] for i in range(n_ind)]
         alleles = [a for p in pairs for a in p if a not in ("0", ".", "", "N")]
         if not alleles:
-            a1_out.append("A"); a2_out.append("G")
+            a1_out.append("N"); a2_out.append("N")
             continue
         cnt = Counter(alleles)
         top = cnt.most_common()
@@ -2649,16 +2648,11 @@ def axiom_to_pipeline(names, gts, n_snps, prefix="AX"):
                 continue
             gt[i, j] = float((a1 == minor) + (a2 == minor))
     snp_df = pd.DataFrame({
-        "CHR": ["1"] * n_snps,
-        "SNP": [f"{prefix}_{i+1:06d}" for i in range(n_snps)],
-        "CM": 0.0,
-        "BP": np.arange(n_snps, dtype=np.int64) * 1000,
+        "CHR": ["1"] * n_snps, "SNP": [f"{prefix}_{i+1:06d}" for i in range(n_snps)],
+        "CM": 0.0, "BP": np.arange(n_snps, dtype=np.int64) * 1000,
         "A1": a1_out, "A2": a2_out
     })
-    ind_df = pd.DataFrame({
-        "FID": [n.split("_")[0] if "_" in n else n for n in names],
-        "IID": list(names)
-    })
+    ind_df = pd.DataFrame({"FID": [n.split("_")[0] if "_" in n else n for n in names], "IID": list(names)})
     return gt, ind_df, snp_df
 
 # ═══════════════════════════════════════════════════════════════════════════
