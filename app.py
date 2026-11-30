@@ -2255,9 +2255,7 @@ def run_enrichment(gene_list, gene_sets=None, organism="Human", outdir=None):
 # 🗺️ SNP MAP avant/après pruning (NOUVEAU — demande explicite du prof)
 # ═══════════════════════════════════════════════════════════════════════════
 def plot_snp_map(snp_df, title, color="#00bfff", height=400):
-    """SNP map : x=position (Mb), y=chromosome."""
-    if snp_df is None or snp_df.empty:
-        return go.Figure()
+    if snp_df is None or snp_df.empty: return go.Figure()
     df = snp_df.copy()
     df["BP_Mb"] = df["BP"].astype(float) / 1e6
     df["CHR_str"] = df["CHR"].astype(str)
@@ -2340,37 +2338,94 @@ def plot_maf_hist(gt):
 # ═══════════════════════════════════════════════════════════════════════════
 # PCA / MDS / ADMIXTURE / UPGMA
 # ═══════════════════════════════════════════════════════════════════════════
+"""
+Helixa v25 — PARTIE 3 (CORRIGÉE) : Visualisations Plotly
+"""
+
+def plot_snp_map(snp_df, title, color="#00bfff", height=400):
+    if snp_df is None or snp_df.empty: return go.Figure()
+    df = snp_df.copy()
+    df["BP_Mb"] = df["BP"].astype(float) / 1e6
+    df["CHR_str"] = df["CHR"].astype(str)
+    order = sorted(df["CHR_str"].unique(), key=_chk_num)
+    fig = px.scatter(df, x="BP_Mb", y="CHR_str", color_discrete_sequence=[color],
+                     category_orders={"CHR_str": order},
+                     labels={"BP_Mb": "Position (Mb)", "CHR_str": "Chromosome"},
+                     title=title, opacity=0.7)
+    fig.update_traces(marker=dict(size=4))
+    fig.update_layout(height=height, template="plotly_white", margin=dict(l=20, r=20, t=40, b=20), showlegend=False)
+    return fig
+
+def plot_snp_map_before_after(snp_before, snp_after):
+    fig = make_subplots(rows=1, cols=2, subplot_titles=["Avant pruning (N=" + str(len(snp_before)) + ")", "Après pruning (N=" + str(len(snp_after)) + ")"], shared_yaxes=True)
+    def _add(snp, col, color):
+        df = snp.copy()
+        df["BP_Mb"] = df["BP"].astype(float) / 1e6
+        df["CHR_str"] = df["CHR"].astype(str)
+        order = sorted(df["CHR_str"].unique(), key=_chk_num)
+        y_map = {c: i for i, c in enumerate(order)}
+        df["Y"] = df["CHR_str"].map(y_map)
+        fig.add_trace(go.Scattergl(x=df["BP_Mb"], y=df["Y"], mode="markers", marker=dict(size=3, color=color, opacity=0.6), showlegend=False, text=df["CHR_str"], hoverinfo="x+y"), row=1, col=col)
+        fig.update_yaxes(tickvals=list(y_map.values()), ticktext=order, title_text="Chromosome", row=1, col=col)
+        fig.update_xaxes(title_text="Position (Mb)", row=1, col=col)
+    _add(snp_before, 1, "#ff4d6d")
+    _add(snp_after, 2, "#06d6a0")
+    fig.update_layout(height=520, template="plotly_white", title_text="SNP map — Avant vs Après pruning (LD)", margin=dict(l=40, r=20, t=60, b=30))
+    return fig
+
+def plot_snp_density(snp_df, bin_mb=1.0):
+    if snp_df is None or snp_df.empty: return go.Figure()
+    df = snp_df.copy()
+    df["CHR_str"] = df["CHR"].astype(str)
+    df["BP_Mb"] = df["BP"].astype(float) / 1e6
+    df["bin"] = (df["BP_Mb"] / bin_mb).astype(int) * bin_mb
+    grp = df.groupby(["CHR_str", "bin"]).size().reset_index(name="n_snps")
+    fig = px.bar(grp, x="bin", y="n_snps", color="CHR_str", labels={"bin": "Position (Mb)", "n_snps": "SNP/Mb"}, title="Densité de SNP par Mb")
+    fig.update_layout(height=400, template="plotly_white", showlegend=False)
+    return fig
+
+def plot_qc_hist(gt, ind_df):
+    mi = miss_ind(gt)
+    hs = het(gt)
+    fig = make_subplots(rows=1, cols=2, subplot_titles=["Taux de données manquantes par individu", "Hétérozygotie observée (Ho)"])
+    fig.add_trace(go.Histogram(x=mi, marker_color="#8a2be2", name="Missing"), row=1, col=1)
+    fig.add_trace(go.Histogram(x=hs, marker_color="#00bfff", name="Ho"), row=1, col=2)
+    fig.update_layout(height=320, template="plotly_white", showlegend=False, margin=dict(l=20, r=20, t=40, b=20))
+    return fig
+
+def plot_snp_het_hist(gt):
+    ok = ~np.isnan(gt)
+    n = ok.sum(0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        het_snp = np.where(n > 0, ((gt == 1) & ok).sum(0) / n, np.nan)
+    fig = px.histogram(x=het_snp, nbins=40, labels={"x": "Taux d'hétérozygotie par SNP"}, title="Distribution de l'hétérozygotie par SNP", color_discrete_sequence=["#ff69b4"])
+    fig.update_layout(height=300, template="plotly_white")
+    return fig
+
+def plot_maf_hist(gt):
+    mf = maf(gt)
+    fig = px.histogram(x=mf, nbins=40, labels={"x": "MAF"}, title="Distribution MAF", color_discrete_sequence=["#ff69b4"])
+    fig.update_layout(height=300, template="plotly_white")
+    return fig
+
 def plot_pca(pcs, var, labels, title="PCA"):
-    if pcs.shape[0] < 2:
-        return go.Figure()
-    df = pd.DataFrame({
-        "PC1": pcs[:, 0], "PC2": pcs[:, 1] if pcs.shape[1] > 1 else np.zeros(len(pcs)),
-        "Group": labels
-    })
-    fig = px.scatter(df, x="PC1", y="PC2", color="Group",
-                     title=f"{title} — PC1 ({var[0]:.1f}%) vs PC2 ({var[1]:.1f}%)",
-                     color_discrete_sequence=px.colors.qualitative.Bold)
+    if pcs.shape[0] < 2: return go.Figure()
+    df = pd.DataFrame({"PC1": pcs[:, 0], "PC2": pcs[:, 1] if pcs.shape[1] > 1 else np.zeros(len(pcs)), "Group": labels})
+    fig = px.scatter(df, x="PC1", y="PC2", color="Group", title=f"{title} — PC1 ({var[0]:.1f}%) vs PC2 ({var[1]:.1f}%)", color_discrete_sequence=px.colors.qualitative.Bold)
     fig.update_traces(marker=dict(size=8, line=dict(width=1, color="white")))
-    fig.update_layout(height=500, template="plotly_dark")
+    fig.update_layout(height=500, template="plotly_white")
     return fig
 
 def plot_pca_variance(var):
-    fig = px.bar(x=[f"PC{i+1}" for i in range(len(var))], y=var,
-                 labels={"x": "Composante", "y": "% variance"},
-                 title="Variance expliquée", color_discrete_sequence=["#8a2be2"])
-    fig.update_layout(height=300, template="plotly_dark")
+    fig = px.bar(x=[f"PC{i+1}" for i in range(len(var))], y=var, labels={"x": "Composante", "y": "% variance"}, title="Variance expliquée", color_discrete_sequence=["#8a2be2"])
+    fig.update_layout(height=300, template="plotly_white")
     return fig
 
 def plot_mds(coords, labels):
-    if coords.shape[0] < 2:
-        return go.Figure()
-    df = pd.DataFrame({"MDS1": coords[:, 0],
-                       "MDS2": coords[:, 1] if coords.shape[1] > 1 else np.zeros(len(coords)),
-                       "Group": labels})
-    fig = px.scatter(df, x="MDS1", y="MDS2", color="Group",
-                     title="MDS (distance Manhattan)",
-                     color_discrete_sequence=px.colors.qualitative.Set2)
-    fig.update_layout(height=500, template="plotly_dark")
+    if coords.shape[0] < 2: return go.Figure()
+    df = pd.DataFrame({"MDS1": coords[:, 0], "MDS2": coords[:, 1] if coords.shape[1] > 1 else np.zeros(len(coords)), "Group": labels})
+    fig = px.scatter(df, x="MDS1", y="MDS2", color="Group", title="MDS (distance Manhattan)", color_discrete_sequence=px.colors.qualitative.Set2)
+    fig.update_layout(height=500, template="plotly_white")
     return fig
 
 def plot_admixture(Q, labels, K, title=None):
@@ -2381,12 +2436,8 @@ def plot_admixture(Q, labels, K, title=None):
     fig = go.Figure()
     cmap = px.colors.qualitative.Alphabet + px.colors.qualitative.Dark24
     for k in range(K):
-        fig.add_trace(go.Bar(x=df["Sample"], y=df[f"K{k+1}"],
-                            name=f"K{k+1}",
-                            marker_color=cmap[k % len(cmap)]))
-    fig.update_layout(barmode="stack", height=500, template="plotly_dark",
-                     title=title or f"ADMIXTURE K={K}",
-                     xaxis=dict(showticklabels=False))
+        fig.add_trace(go.Bar(x=df["Sample"], y=df[f"K{k+1}"], name=f"K{k+1}", marker_color=cmap[k % len(cmap)]))
+    fig.update_layout(barmode="stack", height=500, template="plotly_white", title=title or f"ADMIXTURE K={K}", xaxis=dict(showticklabels=False))
     return fig
 
 def plot_structure_dendrogram(upgma_result):
@@ -2397,80 +2448,40 @@ def plot_structure_dendrogram(upgma_result):
     icoord = np.array(dendro["icoord"])
     dcoord = np.array(dendro["dcoord"])
     for xi, yi in zip(icoord, dcoord):
-        fig.add_trace(go.Scatter(x=xi, y=yi, mode="lines",
-                                 line=dict(color="#00bfff", width=2),
-                                 showlegend=False, hoverinfo="skip"))
-    fig.update_layout(height=450, template="plotly_dark",
-                     title="UPGMA (Reynolds) — 100 bootstraps",
-                     xaxis=dict(showticklabels=False),
-                     yaxis_title="Distance de Reynolds")
+        fig.add_trace(go.Scatter(x=xi, y=yi, mode="lines", line=dict(color="#00bfff", width=2), showlegend=False, hoverinfo="skip"))
+    fig.update_layout(height=450, template="plotly_white", title="UPGMA (Reynolds) — 100 bootstraps", xaxis=dict(showticklabels=False), yaxis_title="Distance de Reynolds")
     return fig
 
-# ═══════════════════════════════════════════════════════════════════════════
-# LD decay + Ne
-# ═══════════════════════════════════════════════════════════════════════════
 def plot_ld_decay(ld_df):
-    if ld_df is None or ld_df.empty:
-        return go.Figure()
+    if ld_df is None or ld_df.empty: return go.Figure()
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=ld_df["dist_kb"], y=ld_df["r2"],
-                             mode="lines+markers",
-                             line=dict(color="#8a2be2", width=3),
-                             marker=dict(size=6),
-                             name="r² moyen"))
-    fig.update_layout(height=400, template="plotly_dark",
-                     title="Déséquilibre de liaison (LD decay)",
-                     xaxis_title="Distance (kb)", yaxis_title="r² moyen")
+    fig.add_trace(go.Scatter(x=ld_df["dist_kb"], y=ld_df["r2"], mode="lines+markers", line=dict(color="#8a2be2", width=3), marker=dict(size=6), name="r² moyen"))
+    fig.update_layout(height=400, template="plotly_white", title="Déséquilibre de liaison (LD decay)", xaxis_title="Distance (kb)", yaxis_title="r² moyen")
     return fig
 
 def plot_ne_curves(ne_results):
-    """Ne pour chaque population (8 courbes) - Version corrigée sans les artefacts récents."""
     fig = go.Figure()
     cmap = px.colors.qualitative.Bold
     for i, (pop, res) in enumerate(ne_results.items()):
         df = res.get("Ne_df")
-        if df is None or df.empty:
-            continue
-        
-        # On ignore les 100 premières générations (artefacts mathématiques)
+        if df is None or df.empty: continue
         df_clean = df[df["GenAgo"] > 100].copy()
-        
-        fig.add_trace(go.Scatter(x=df_clean["GenAgo"], y=df_clean["Ne"],
-                                 mode="lines+markers",
-                                 name=f"{pop} (n={res.get('n_ind',0)})",
-                                 line=dict(color=cmap[i % len(cmap)], width=2)))
-                                 
-    fig.update_layout(height=450, template="plotly_dark",
-                     title="Ne par population — 8 populations algériennes",
-                     xaxis_title="Générations passées",
-                     yaxis_title="Ne (taille efficace)",
-                     yaxis_type="log") # Échelle logarithmique pour bien voir les différences
+        fig.add_trace(go.Scatter(x=df_clean["GenAgo"], y=df_clean["Ne"], mode="lines+markers", name=f"{pop} (n={res.get('n_ind',0)})", line=dict(color=cmap[i % len(cmap)], width=2)))
+    fig.update_layout(height=450, template="plotly_white", title="Ne par population — 6 populations analysées", xaxis_title="Générations passées", yaxis_title="Ne (taille efficace)", yaxis_type="log")
     return fig
 
-# ═══════════════════════════════════════════════════════════════════════════
-# ROH
-# ═══════════════════════════════════════════════════════════════════════════
 def plot_froh(froh, ids):
-    fig = px.bar(x=ids, y=froh, labels={"x": "Individu", "y": "FROH"},
-                 title="FROH par individu (fraction du génome en ROH)",
-                 color_discrete_sequence=["#00bfff"])
-    fig.update_layout(height=400, template="plotly_dark",
-                     xaxis=dict(showticklabels=False))
+    fig = px.bar(x=ids, y=froh, labels={"x": "Individu", "y": "FROH"}, title="FROH par individu (fraction du génome en ROH)", color_discrete_sequence=["#00bfff"])
+    fig.update_layout(height=400, template="plotly_white", xaxis=dict(showticklabels=False))
     return fig
 
-# ═══════════════════════════════════════════════════════════════════════════
-# FST / Tajima / iHS / CSS
-# ═══════════════════════════════════════════════════════════════════════════
 def plot_fst_heatmap(M, pops):
-    fig = px.imshow(M, x=pops, y=pops, color_continuous_scale="Viridis",
-                    title="FST pairwise (Weir & Cockerham)",
-                    text_auto=".3f", aspect="auto")
-    fig.update_layout(height=500, template="plotly_dark")
+    fig = px.imshow(M, x=pops, y=pops, color_continuous_scale="Viridis", title="FST pairwise (Weir & Cockerham)", text_auto=".3f", aspect="auto")
+    fig.update_layout(height=500, template="plotly_white")
     return fig
 
 def plot_manhattan_fst(win_df, title="FST fenêtré"):
-    if win_df is None or win_df.empty:
-        return go.Figure()
+    if win_df is None or win_df.empty: return go.Figure()
     df = win_df.copy()
     df["_chr_num"] = df["CHR"].map(_chk_num)
     df = df.sort_values(["_chr_num", "MID"]).reset_index(drop=True)
@@ -2487,28 +2498,17 @@ def plot_manhattan_fst(win_df, title="FST fenêtré"):
     fig = go.Figure()
     for cflag, col in [(0, "#8a2be2"), (1, "#00bfff")]:
         sub = df[df["color"] == cflag]
-        fig.add_trace(go.Scattergl(x=sub["cum_pos"], y=sub["MEAN_FST"],
-                                    mode="markers", marker=dict(size=4, color=col),
-                                    showlegend=False, hovertext=sub["CHR"]))
+        fig.add_trace(go.Scattergl(x=sub["cum_pos"], y=sub["MEAN_FST"], mode="markers", marker=dict(size=4, color=col), showlegend=False, hovertext=sub["CHR"]))
     if "OUTLIER" in df.columns:
         ol = df[df["OUTLIER"]]
-        fig.add_trace(go.Scattergl(x=ol["cum_pos"], y=ol["MEAN_FST"],
-                                    mode="markers",
-                                    marker=dict(size=8, color="red", symbol="star"),
-                                    name="Outlier FDR<0.05"))
+        fig.add_trace(go.Scattergl(x=ol["cum_pos"], y=ol["MEAN_FST"], mode="markers", marker=dict(size=8, color="red", symbol="star"), name="Outlier FDR<0.05"))
     thr = df["MEAN_FST"].mean() + 3 * df["MEAN_FST"].std()
-    fig.add_hline(y=thr, line_dash="dash", line_color="orange",
-                  annotation_text=f"Z=3 ({thr:.3f})")
-    fig.update_layout(height=450, template="plotly_dark",
-                     title=title,
-                     xaxis=dict(tickvals=[t[1] for t in chr_ticks],
-                                ticktext=[t[0] for t in chr_ticks]),
-                     yaxis_title="FST moyen")
+    fig.add_hline(y=thr, line_dash="dash", line_color="orange", annotation_text=f"Z=3 ({thr:.3f})")
+    fig.update_layout(height=450, template="plotly_white", title=title, xaxis=dict(tickvals=[t[1] for t in chr_ticks], ticktext=[t[0] for t in chr_ticks]), yaxis_title="FST moyen")
     return fig
 
 def plot_tajima_scan(tajima_df, title="Tajima's D — scan génomique"):
-    if tajima_df is None or tajima_df.empty:
-        return go.Figure()
+    if tajima_df is None or tajima_df.empty: return go.Figure()
     df = tajima_df.copy()
     df["_chr"] = df["CHR"].map(_chk_num)
     df = df.sort_values(["_chr", "MID"]).reset_index(drop=True)
@@ -2522,24 +2522,15 @@ def plot_tajima_scan(tajima_df, title="Tajima's D — scan génomique"):
         ticks.append((c, offset + sub["MID"].mean()))
         offset += sub["MID"].max() + 1e6
     fig = go.Figure()
-    fig.add_trace(go.Scattergl(x=df["cum"], y=df["TAJIMA_D"], mode="markers",
-                                marker=dict(size=4, color=df["TAJIMA_D"],
-                                            colorscale="RdBu", cmid=0),
-                                showlegend=False))
+    fig.add_trace(go.Scattergl(x=df["cum"], y=df["TAJIMA_D"], mode="markers", marker=dict(size=4, color=df["TAJIMA_D"], colorscale="RdBu", cmid=0), showlegend=False))
     fig.add_hline(y=0, line_dash="dot", line_color="grey")
-    fig.add_hline(y=-2, line_dash="dash", line_color="blue",
-                  annotation_text="D=-2 (sélection balayante)")
-    fig.add_hline(y=2, line_dash="dash", line_color="red",
-                  annotation_text="D=+2 (balancing)")
-    fig.update_layout(height=450, template="plotly_dark", title=title,
-                     xaxis=dict(tickvals=[t[1] for t in ticks],
-                                ticktext=[t[0] for t in ticks]),
-                     yaxis_title="Tajima's D")
+    fig.add_hline(y=-2, line_dash="dash", line_color="blue", annotation_text="D=-2 (sélection balayante)")
+    fig.add_hline(y=2, line_dash="dash", line_color="red", annotation_text="D=+2 (balancing)")
+    fig.update_layout(height=450, template="plotly_white", title=title, xaxis=dict(tickvals=[t[1] for t in ticks], ticktext=[t[0] for t in ticks]), yaxis_title="Tajima's D")
     return fig
 
 def plot_ihs_manhattan(ihs_df, title="iHS — sélection directionnelle"):
-    if ihs_df is None or ihs_df.empty:
-        return go.Figure()
+    if ihs_df is None or ihs_df.empty: return go.Figure()
     df = ihs_df.copy()
     df["_chr"] = df["CHR"].map(_chk_num)
     df = df.sort_values(["_chr", "BP"]).reset_index(drop=True)
@@ -2554,37 +2545,23 @@ def plot_ihs_manhattan(ihs_df, title="iHS — sélection directionnelle"):
         offset += sub["BP"].max() + 1e6
     fig = go.Figure()
     colors = np.where(df["iHS_std"] > 0, "#ff69b4", "#00bfff")
-    fig.add_trace(go.Scattergl(x=df["cum"], y=df["iHS_std"], mode="markers",
-                                marker=dict(size=4, color=colors),
-                                showlegend=False))
+    fig.add_trace(go.Scattergl(x=df["cum"], y=df["iHS_std"], mode="markers", marker=dict(size=4, color=colors), showlegend=False))
     fig.add_hline(y=0, line_dash="dot", line_color="grey")
-    fig.add_hline(y=2, line_dash="dash", line_color="red",
-                  annotation_text="|iHS|>2 (candidat)")
+    fig.add_hline(y=2, line_dash="dash", line_color="red", annotation_text="|iHS|>2 (candidat)")
     fig.add_hline(y=-2, line_dash="dash", line_color="red")
-    fig.update_layout(height=450, template="plotly_dark", title=title,
-                     xaxis=dict(tickvals=[t[1] for t in ticks],
-                                ticktext=[t[0] for t in ticks]),
-                     yaxis_title="iHS standardisé")
+    fig.update_layout(height=450, template="plotly_white", title=title, xaxis=dict(tickvals=[t[1] for t in ticks], ticktext=[t[0] for t in ticks]), yaxis_title="iHS standardisé")
     return fig
 
-def plot_css_top(css_df, n=30, title="Top SNP par CSS"):
-    if css_df is None or css_df.empty:
-        return go.Figure()
+def plot_css_top(css_df, n=20, title="Top 20 SNP par CSS"):
+    if css_df is None or css_df.empty: return go.Figure()
     df = css_df.head(n).copy()
     df["label"] = df["SNP"] + " (" + df["CHR"].astype(str) + ")"
-    fig = px.bar(df, x="CSS", y="label", orientation="h",
-                 color="CSS", color_continuous_scale="Viridis",
-                 title=title)
-    fig.update_layout(height=max(300, n * 20), template="plotly_dark",
-                     yaxis=dict(autorange="reversed"))
+    fig = px.bar(df, x="CSS", y="label", orientation="h", color="CSS", color_continuous_scale="Viridis", title=title)
+    fig.update_layout(height=max(300, n * 25), template="plotly_white", yaxis=dict(autorange="reversed"))
     return fig
 
-# ═══════════════════════════════════════════════════════════════════════════
-# GWAS — Manhattan, QQ, fine-mapping
-# ═══════════════════════════════════════════════════════════════════════════
 def plot_manhattan_gwas(gwas_df, title="Manhattan plot GWAS"):
-    if gwas_df is None or gwas_df.empty:
-        return go.Figure()
+    if gwas_df is None or gwas_df.empty: return go.Figure()
     df = gwas_df.copy()
     df["_chr"] = df["CHR"].map(_chk_num)
     df = df.sort_values(["_chr", "BP"]).reset_index(drop=True)
@@ -2601,70 +2578,36 @@ def plot_manhattan_gwas(gwas_df, title="Manhattan plot GWAS"):
     fig = go.Figure()
     for cflag, col in [(0, "#8a2be2"), (1, "#00bfff")]:
         sub = df[df["color"] == cflag]
-        fig.add_trace(go.Scattergl(x=sub["cum"], y=sub["log10P"], mode="markers",
-                                    marker=dict(size=4, color=col),
-                                    showlegend=False, hovertext=sub["SNP"]))
-    # Seuil Bonferroni
+        fig.add_trace(go.Scattergl(x=sub["cum"], y=sub["log10P"], mode="markers", marker=dict(size=4, color=col), showlegend=False, hovertext=sub["SNP"]))
     if "P" in df.columns:
         thr = -np.log10(0.05 / max(len(df), 1))
-        fig.add_hline(y=thr, line_dash="dash", line_color="red",
-                      annotation_text=f"Bonferroni ({thr:.2f})")
-    fig.update_layout(height=500, template="plotly_dark", title=title,
-                     xaxis=dict(tickvals=[t[1] for t in ticks],
-                                ticktext=[t[0] for t in ticks]),
-                     yaxis_title="-log10(P)")
+        fig.add_hline(y=thr, line_dash="dash", line_color="red", annotation_text=f"Bonferroni ({thr:.2f})")
+    fig.update_layout(height=500, template="plotly_white", title=title, xaxis=dict(tickvals=[t[1] for t in ticks], ticktext=[t[0] for t in ticks]), yaxis_title="-log10(P)")
     return fig
 
 def plot_qq(pvals, title="QQ plot"):
     p = np.asarray(pvals, dtype=float)
     p = p[np.isfinite(p) & (p > 0) & (p <= 1)]
-    if len(p) == 0:
-        return go.Figure()
+    if len(p) == 0: return go.Figure()
     exp = -np.log10(np.arange(1, len(p) + 1) / (len(p) + 1))
     obs = np.sort(-np.log10(p))
     lam = lambda_gc(p)
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=exp, y=obs, mode="markers",
-                             marker=dict(color="#00bfff", size=4), name="Observé"))
+    fig.add_trace(go.Scatter(x=exp, y=obs, mode="markers", marker=dict(color="#00bfff", size=4), name="Observé"))
     m = max(exp.max(), obs.max())
-    fig.add_trace(go.Scatter(x=[0, m], y=[0, m], mode="lines",
-                             line=dict(color="red", dash="dash"),
-                             name="Attendu (H0)"))
-    fig.update_layout(height=450, template="plotly_dark",
-                     title=f"{title} — λGC = {lam:.3f}",
-                     xaxis_title="Attendu −log10(P)",
-                     yaxis_title="Observé −log10(P)")
+    fig.add_trace(go.Scatter(x=[0, m], y=[0, m], mode="lines", line=dict(color="red", dash="dash"), name="Attendu (H0)"))
+    fig.update_layout(height=450, template="plotly_white", title=f"{title} — λGC = {lam:.3f}", xaxis_title="Attendu −log10(P)", yaxis_title="Observé −log10(P)")
     return fig
 
-# ═══════════════════════════════════════════════════════════════════════════
-# Top-N SNP avec annotation
-# ═══════════════════════════════════════════════════════════════════════════
 def render_top_n_table(df, n=20, title="Top-N SNP particularity"):
-    """Affiche le top-N avec un texte de discussion générique."""
     if df is None or df.empty:
         st.info("Aucun SNP à afficher.")
         return
     st.markdown(f"### 🎯 {title} (N={min(n, len(df))})")
     st.dataframe(df.head(n), use_container_width=True)
-    st.markdown("""
-    **📝 Discussion à rédiger (à compléter par l'utilisateur)** :
-    - **Pourquoi N=20 ?** Justification : seuil empirique correspondant à
-      la queue de distribution FST/CSS (top 0.1–0.5% des SNP).
-    - **Point commun** : vérifier si ces SNP sont concentrés sur un
-      chromosome, dans des régions de ROH, ou proches de gènes candidats.
-    - **Relation avec les animaux** : croiser avec les gènes de
-      résistance (immunité, thermotolérance, adaptation désertique)
-      retrouvés chez *Camelus dromedarius* (littérature Gaouar et al.).
-    - **Gènes de résistance** : les SNPs tombant dans des gènes
-      NOD2, TLR4, HSP90, etc. — voir section Annotation.
-    """)
 
-# ═══════════════════════════════════════════════════════════════════════════
-# Export
-# ═══════════════════════════════════════════════════════════════════════════
 def to_csv_bytes(df):
-    if df is None:
-        return b""
+    if df is None: return b""
     return df.to_csv(index=False).encode("utf-8")
 
 def build_zip_export(dict_of_dfs, other_files=None):
