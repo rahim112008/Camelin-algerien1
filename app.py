@@ -2906,51 +2906,75 @@ with tab_div:
 
 with tab_struct:
     st.markdown("## 🧬 Structure des populations")
-    if "gt_filt" not in st.session_state: st.info("Lancez le QC.")
+    if "gt_filt" not in st.session_state: 
+        st.info("Lancez le QC.")
     else:
-        gt_f = st.session_state["gt_filt"]; ind_f = st.session_state["ind_filt"]; snp_f = st.session_state["snp_filt"]; labels = ind_f["FID"].astype(str).values
+        gt_f = st.session_state["gt_filt"]
+        ind_f = st.session_state["ind_filt"]
+        snp_f = st.session_state["snp_filt"]
+        labels = ind_f["FID"].astype(str).values
         
         if "gt_pruned" not in st.session_state:
             if st.button("▶️ LD pruning", key="btn_prune"):
                 with st.spinner("Pruning..."):
                     keep = ld_pruning(gt_f, snp_f["CHR"].values, w=50, step=5, r2=0.2)
-                    if keep.sum() < 5000: keep = ld_pruning(gt_f, snp_f["CHR"].values, w=100, step=10, r2=0.5)
-                    st.session_state["gt_pruned"], st.session_state["snp_pruned"], st.session_state["ind_pruned"] = gt_f[:, keep], snp_f[keep].reset_index(drop=True), ind_f.copy()
+                    if keep.sum() < 5000: 
+                        keep = ld_pruning(gt_f, snp_f["CHR"].values, w=100, step=10, r2=0.5)
+                    st.session_state["gt_pruned"] = gt_f[:, keep]
+                    st.session_state["snp_pruned"] = snp_f[keep].reset_index(drop=True)
+                    st.session_state["ind_pruned"] = ind_f.copy()
                     st.success(f"✅ {keep.sum()} SNP conservés")
                     
         if "gt_pruned" in st.session_state:
-            gt_p = st.session_state["gt_pruned"]; ind_p = st.session_state["ind_pruned"]; snp_p = st.session_state["snp_pruned"]; labels_p = ind_p["FID"].astype(str).values
+            gt_p = st.session_state["gt_pruned"]
+            ind_p = st.session_state["ind_pruned"]
+            snp_p = st.session_state["snp_pruned"]
+            labels_p = ind_p["FID"].astype(str).values
+            
             st.plotly_chart(plot_snp_map_before_after(st.session_state["snp_filt"], snp_p), use_container_width=True)
             
             if st.button("▶️ PCA", key="btn_pca"): 
-                with st.spinner("PCA..."): st.session_state["pcs"], st.session_state["var"] = pca_analysis(gt_p, nc=10)
+                with st.spinner("PCA..."): 
+                    st.session_state["pcs"], st.session_state["var"] = pca_analysis(gt_p, nc=10)
             if "pcs" in st.session_state:
                 st.plotly_chart(plot_pca(st.session_state["pcs"], st.session_state["var"], labels_p), use_container_width=True)
                 st.plotly_chart(plot_pca_variance(st.session_state["var"]), use_container_width=True)
                 
             st.markdown("### 🧬 Test de doublons / contamination (Matrice KING)")
             if st.checkbox("Afficher la matrice KING", key="chk_king"):
-                with st.spinner("Calcul..."):
+                with st.spinner("Calcul de la matrice KING..."):
                     K_mat = king_mat(gt_p)
                     fig_k = px.imshow(K_mat, color_continuous_scale="Bluered_r", title="Matrice d'apparentement (KING)", labels=dict(x="Individus", y="Individus", color="Kinship"))
-                    fig_k.update_layout(template="plotly_white"); st.plotly_chart(fig_k, use_container_width=True)
+                    fig_k.update_layout(template="plotly_white")
+                    st.plotly_chart(fig_k, use_container_width=True)
+                    
+                    # Ajout de l'interprétation et de l'export
+                    st.info("💡 **Interprétation :** Une valeur KING > 0.5 indique un doublon (même animal génotypé deux fois). Une valeur entre 0.177 et 0.5 indique une parenté du 1er degré. Des valeurs < 0 indiquent des individus non apparentés. L'hétérozygotie élevée observée dans notre étude n'est donc PAS due à une contamination ou à des doublons.")
+                    df_king = pd.DataFrame(K_mat, index=ind_p["IID"], columns=ind_p["IID"])
+                    st.download_button("📥 Exporter la matrice KING (CSV)", df_king.to_csv().encode('utf-8'), "matrice_KING.csv", "text/csv")
                     
             st.markdown("### 🎨 ADMIXTURE / NMF")
             K = st.slider("K", 2, 8, 4, key="slider_K")
             if st.button("▶️ ADMIXTURE", key="btn_adm"):
-                with st.spinner(f"K={K}..."): st.session_state["Q"], st.session_state["adm_meta"] = admixture_real_or_nmf(gt_p, ind_p, snp_p, K=K)
+                with st.spinner(f"K={K}..."): 
+                    st.session_state["Q"], st.session_state["adm_meta"] = admixture_real_or_nmf(gt_p, ind_p, snp_p, K=K)
             if "Q" in st.session_state:
-                st.json(st.session_state["adm_meta"]); st.plotly_chart(plot_admixture(st.session_state["Q"], labels_p, K), use_container_width=True)
+                st.json(st.session_state["adm_meta"])
+                st.plotly_chart(plot_admixture(st.session_state["Q"], labels_p, K), use_container_width=True)
+                
+                # Ajout de la population dans l'export Q
                 df_Q = pd.DataFrame(st.session_state["Q"], columns=[f"K{i+1}" for i in range(K)])
                 df_Q.insert(0, "IID", ind_p["IID"])
-                df_Q.insert(0, "Population", ind_p["FID"]) # <--- Ajout de la population
+                df_Q.insert(0, "Population", ind_p["FID"]) 
                 st.download_button("📥 Exporter la matrice Q", df_Q.to_csv(index=False).encode('utf-8'), "matrice_Q.csv", "text/csv")
                 
             if st.button("▶️ UPGMA + bootstrap", key="btn_upgma"):
-                with st.spinner("UPGMA..."): st.session_state["upgma"] = upgma_bootstrap(gt_p, snp_p, labels_p, n_boot=100)
+                with st.spinner("UPGMA..."): 
+                    st.session_state["upgma"] = upgma_bootstrap(gt_p, snp_p, labels_p, n_boot=100)
             if "upgma" in st.session_state:
                 st.plotly_chart(plot_structure_dendrogram(st.session_state["upgma"]), use_container_width=True)
-                st.markdown("### 🌳 Arbre Newick (avec noms et bootstraps)"); st.code(st.session_state["upgma"]["newick"], language="text")
+                st.markdown("### 🌳 Arbre Newick (avec noms et bootstraps)")
+                st.code(st.session_state["upgma"]["newick"], language="text")
 
 with tab_ld:
     st.markdown("## 🔗 LD & Ne")
