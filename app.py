@@ -291,7 +291,25 @@ def repair_ped_streaming(raw_bytes):
     for line in lines_in:
         if not line.strip():
             continue
+        if line.startswith("#"):
+            continue
         n_total += 1
+        # --- CORRECTIF : export Axiom "nom_fichier<TAB>A G<TAB>G G..." (nom pouvant contenir des espaces) ---
+        if "\t" in line:
+            cells = line.rstrip("\r\n").split("\t")
+            _g = cells[1:21]
+            if len(_g) >= 10 and all(re.fullmatch(r"[ACGTN0] [ACGTN0]", c.strip()) for c in _g):
+                name = cells[0].strip()
+                iid_ax = re.sub(r"_+", "_", re.sub(r"[\s()\[\]/]+", "_", re.sub(r"\.CEL$", "", name, flags=re.I))).strip("_")
+                al = []
+                for c in cells[1:]:
+                    p = c.strip().split(" ")
+                    al += p if len(p) == 2 else ["0", "0"]
+                b = extract_breed(name)
+                breeds[b] = breeds.get(b, 0) + 1
+                out.append("\t".join([b, iid_ax, "0", "0", "0", "-9"] + al))
+                n_fixed += 1
+                continue
         toks = line.split()
         if not toks:
             continue
