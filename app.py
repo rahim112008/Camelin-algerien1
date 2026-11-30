@@ -3090,18 +3090,38 @@ with tab_annot:
 with tab_export:
     st.markdown("## 📤 Export")
     export_dict = {}
+    
+    # Collecte des DataFrames pour le ZIP
     for key, label in [("diversity","diversite"), ("ld_df","LD_decay"), ("roh_df","ROH"), ("win_fst","FST_windows"), ("tajima_global","Tajima_global"), ("ihs","iHS"), ("css_df","CSS"), ("vep","VEP")]:
         if key in st.session_state and isinstance(st.session_state[key], pd.DataFrame) and not st.session_state[key].empty:
             export_dict[f"{label}.csv"] = st.session_state[key]
+            
     if "ne_res" in st.session_state:
         for pop, res in st.session_state["ne_res"].items():
-            if res.get("Ne_df") is not None and not res["Ne_df"].empty: export_dict[f"Ne_{pop}.csv"] = res["Ne_df"]
+            if res.get("Ne_df") is not None and not res["Ne_df"].empty: 
+                export_dict[f"Ne_{pop}.csv"] = res["Ne_df"]
 
     if export_dict:
-        st.download_button("📦 Télécharger le ZIP", build_zip_export(export_dict), "helixa_v25_results.zip", "application/zip", key="dl_zip")
+        st.download_button("📦 Télécharger le ZIP complet des résultats", build_zip_export(export_dict), "helixa_v25_results.zip", "application/zip", key="dl_zip")
     
     st.markdown("### 📝 Journal d'analyse (Métadonnées)")
-    log_meta = {"Date": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M"), "Version": "Helixa v25.0", "Espece": species, "SNP_QC": st.session_state["gt_filt"].shape[1], "SNP_Pruning": st.session_state.get("gt_pruned", np.zeros((0,0))).shape[1], "Logiciels": "Python 3, Streamlit, scikit-learn, scipy"}
+    
+    # Sécurité anti-KeyError
+    n_snp_qc = st.session_state.get("gt_filt", np.zeros((0,0))).shape[1]
+    n_snp_pruning = st.session_state.get("gt_pruned", np.zeros((0,0))).shape[1]
+    
+    # Ajout des paramètres QC et méthodes
+    log_meta = {
+        "Date": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M"), 
+        "Version": "Helixa v25.0", 
+        "Espece": species, 
+        "Parametres_QC": qc_params, 
+        "SNP_QC": n_snp_qc, 
+        "SNP_Pruning": n_snp_pruning, 
+        "Logiciels": "Python 3, Streamlit, scikit-learn, scipy",
+        "Méthode_Ne": "LD-Ne (fallback) avec correction d'échantillon",
+        "Méthode_iHS": "EHH-based (pseudo-phasage)"
+    }
     st.json(log_meta)
     st.download_button("📥 Télécharger le journal (JSON)", json.dumps(log_meta, indent=4).encode('utf-8'), "journal_analyse.json", "application/json", key="dl_log")
 
