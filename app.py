@@ -2622,9 +2622,48 @@ def build_zip_export(dict_of_dfs, other_files=None):
     return buf.getvalue()
 
 """
-Helixa v25 — PARTIE 4 (CORRIGÉE) : Interface Streamlit
+Helixa v25 — PARTIE 4 (COMPLÈTE ET DÉFINITIVE) : Interface Streamlit
 """
 
+# ═══════════════════════════════════════════════════════════════════════════
+# HELPERS — Conversion Axiom → matrice pipeline
+# ═══════════════════════════════════════════════════════════════════════════
+def axiom_to_pipeline(names, gts, n_snps, prefix="AX"):
+    """Convertit la sortie de parse_axiom → (gt, ind_df, snp_df)."""
+    n_ind = len(names)
+    gt = np.full((n_ind, n_snps), np.nan, dtype=np.float32)
+    a1_out, a2_out = [], []
+    for j in range(n_snps):
+        pairs = [gts[i][j] for i in range(n_ind)]
+        alleles = [a for p in pairs for a in p if a not in ("0", ".", "", "N")]
+        if not alleles:
+            a1_out.append("A"); a2_out.append("G")
+            continue
+        cnt = Counter(alleles)
+        top = cnt.most_common()
+        major = top[0][0]
+        minor = top[1][0] if len(top) > 1 else major
+        a1_out.append(major); a2_out.append(minor)
+        for i, (a1, a2) in enumerate(pairs):
+            if a1 in ("0", ".", "", "N") or a2 in ("0", ".", "", "N"):
+                continue
+            gt[i, j] = float((a1 == minor) + (a2 == minor))
+    snp_df = pd.DataFrame({
+        "CHR": ["1"] * n_snps,
+        "SNP": [f"{prefix}_{i+1:06d}" for i in range(n_snps)],
+        "CM": 0.0,
+        "BP": np.arange(n_snps, dtype=np.int64) * 1000,
+        "A1": a1_out, "A2": a2_out
+    })
+    ind_df = pd.DataFrame({
+        "FID": [n.split("_")[0] if "_" in n else n for n in names],
+        "IID": list(names)
+    })
+    return gt, ind_df, snp_df
+
+# ═══════════════════════════════════════════════════════════════════════════
+# EN-TÊTE
+# ═══════════════════════════════════════════════════════════════════════════
 st.markdown("""
 <div style="text-align:center;padding:20px 0;">
     <h1>🧬 Helixa · Structure génétique de 8 populations de dromadaire algérien</h1>
@@ -2635,6 +2674,9 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
+# ═══════════════════════════════════════════════════════════════════════════
+# SIDEBAR — CONFIG + IMPORT COMPLET
+# ═══════════════════════════════════════════════════════════════════════════
 with st.sidebar:
     st.markdown("## ⚙️ Configuration")
     species = st.selectbox("Espèce", list(SPECIES_CONFIG.keys()), index=0)
@@ -2643,76 +2685,170 @@ with st.sidebar:
     ars = cfg["ars"]
     vep_species = cfg["vep_species"]
     taxon = cfg["taxon"]
-    
+    groups_def = cfg["groupes"]
+    group_choice = st.selectbox("Groupes d'analyse", list(groups_def.keys()))
+    group_map = make_group_map(groups_def[group_choice])
+
+    # Init
     if "gt" not in st.session_state:
-        st.session_state["gt"] = None; st.session_state["ind_df"] = None; st.session_state["snp_df"] = None
+        st.session_state["gt"] = None
+        st.session_state["ind_df"] = None
+        st.session_state["snp_df"] = None
 
     st.markdown("---")
     st.markdown("### 📥 Chargement des données")
     mode = st.radio("Source", ["🎲 Démo (8 pops)", "📁 Upload fichiers"], index=0, horizontal=True)
 
+    # ───── Démo ─────
     if mode == "🎲 Démo (8 pops)":
-        if st.button("▶️ Charger la démo"):
+        if st.button("▶️ Charger la démo", key="btn_demo"):
             with st.spinner("Génération démo..."):
                 gt0, ind0, snp0 = gen_demo(n_ind=160, n_snp=1200, n_pop=8, autosomes=autosomes, ars=ars)
                 mapping = {f"POP_{i+1}": p for i, p in enumerate(ALGERIAN_8_POPS)}
                 ind0["FID"] = ind0["FID"].map(mapping).fillna(ind0["FID"])
-                st.session_state["gt"], st.session_state["ind_df"], st.session_state["snp_df"] = gt0, ind0, snp0
+                st.session_state["gt"] = gt0
+                st.session_state["ind_df"] = ind0
+                st.session_state["snp_df"] = snp0
                 st.success(f"✅ Démo : {gt0.shape[0]}×{gt0.shape[1]}")
+
+    # ───── Upload ─────
     else:
-        fmt = st.selectbox("Format", ["PLINK (PED + MAP)", "VCF", "Axiom (TXT/GZ)"])
+        fmt = st.selectbox("Format", ["PLINK (PED + MAP)", "VCF", "Axiom (TXT/GZ)", "MAP seul (info)"], key="fmt_select")
+
+        # ▸ PLINK PED + MAP
         if fmt == "PLINK (PED + MAP)":
-            ped_file = st.file_uploader("Fichier .ped", type=["ped","txt","gz"])
-            map_file = st.file_uploader("Fichier .map", type=["map","txt","gz"])
-            if ped_file and map_file:
-                if st.button("▶️ Charger PLINK", type="primary"):
-                    with st.spinner("Parsing..."):
+            ped_file = st.file_uploader("Fichier .ped", type=["ped","txt","gz"], key="ped_up")
+            map_file = st.file_uploader("Fichier .map", type=["map","txt","gz"], key="map_up")
+            ped_bytes = ped_file.read() if ped_file else None
+            map_bytes = map_file.read() if map_file else None
+
+            if ped_bytes:
+                with st.expander("🔍 Diagnostic PED", expanded=False):
+                    st.json(diagnose_ped(ped_bytes, ped_file.name))
+                    st.markdown("**Preview (3 lignes)**")
+                    for l in preview_lines(ped_bytes, 3): st.code(l[:200])
+
+                colA, colB = st.columns(2)
+                with colA:
+                    if st.button("🔧 Réparer PED", key="btn_repair"):
+                        with st.spinner("Réparation..."):
+                            cleaned, meta = repair_ped_streaming(ped_bytes)
+                            st.session_state["repaired_ped"] = cleaned
+                            st.session_state["repair_meta"] = meta
+                            st.success(f"✅ {meta['n_kept']} gardés / {meta['n_fixed']} réparés")
+                            with st.expander("📊 Détails réparation"):
+                                st.json({"n_total": meta["n_total"], "n_kept": meta["n_kept"], "n_fixed": meta["n_fixed"], "n_errors": meta["n_errors"]})
+                with colB:
+                    if st.button("🔄 Convertir PED → PLINK clean", key="btn_conv"):
+                        with st.spinner("Conversion..."):
+                            clean = clean_ped_to_plink(ped_bytes)
+                            st.download_button("📥 .ped corrigé", clean, file_name="clean.ped", mime="text/plain", key="dl_clean_ped")
+
+                if st.session_state.get("repaired_ped"):
+                    st.info("✅ Le PED réparé sera utilisé pour le chargement")
+                    ped_bytes = st.session_state["repaired_ped"]
+
+            if map_bytes:
+                with st.expander("🔍 Diagnostic MAP", expanded=False):
+                    st.json(diagnose_map(map_bytes, map_file.name))
+                    st.markdown("**Preview (3 lignes)**")
+                    for l in preview_lines(map_bytes, 3): st.code(l[:200])
+
+            if ped_bytes and map_bytes:
+                if st.button("▶️ Charger PLINK", type="primary", key="btn_load_plink"):
+                    with st.spinner("Parsing PED + MAP..."):
                         try:
-                            ped_bytes = ped_file.read(); map_bytes = map_file.read()
                             snp = parse_map(map_bytes)
                             gt0, ind0, a1, a2 = parse_ped(ped_bytes, len(snp))
-                            m = min(len(snp), len(a1)); snp = snp.iloc[:m].copy(); snp["A1"] = a1[:m]; snp["A2"] = a2[:m]
+                            m = min(len(snp), len(a1))
+                            snp = snp.iloc[:m].copy()
+                            snp["A1"] = a1[:m]; snp["A2"] = a2[:m]
                             gt0, ind0, snp = sync_dims(gt0, ind0, snp)
                             st.session_state["gt"], st.session_state["ind_df"], st.session_state["snp_df"] = gt0, ind0, snp
+                            st.success(f"✅ {gt0.shape[0]} ind × {gt0.shape[1]} SNP")
                             st.rerun()
                         except Exception as e: st.error(f"Erreur : {e}")
-        elif fmt == "VCF":
-            vcf_file = st.file_uploader("Fichier .vcf", type=["vcf","gz"])
-            if vcf_file and st.button("▶️ Charger VCF", type="primary"):
-                with st.spinner("Parsing VCF..."):
-                    gt0, ind0, snp = parse_vcf(vcf_file.read())
-                    st.session_state["gt"], st.session_state["ind_df"], st.session_state["snp_df"] = gt0, ind0, snp
-                    st.rerun()
-        elif fmt == "Axiom (TXT/GZ)":
-            ax_file = st.file_uploader("Fichier Axiom", type=["txt","csv","gz"])
-            if ax_file and st.button("▶️ Charger Axiom", type="primary"):
-                with st.spinner("Parsing Axiom..."):
-                    names, gts, n_snps = parse_axiom(ax_file.read(), ax_file.name)
-                    gt0, ind0, snp = axiom_to_pipeline(names, gts, n_snps)
-                    st.session_state["gt"], st.session_state["ind_df"], st.session_state["snp_df"] = gt0, ind0, snp
-                    st.rerun()
 
+        # ▸ VCF
+        elif fmt == "VCF":
+            vcf_file = st.file_uploader("Fichier .vcf[.gz]", type=["vcf","gz"], key="vcf_up")
+            if vcf_file:
+                vcf_bytes = vcf_file.read()
+                with st.expander("🔍 Preview VCF"):
+                    for l in preview_lines(vcf_bytes, 3): st.code(l[:200])
+                if st.button("▶️ Charger VCF", type="primary", key="btn_load_vcf"):
+                    with st.spinner("Parsing VCF..."):
+                        try:
+                            gt0, ind0, snp = parse_vcf(vcf_bytes)
+                            st.session_state["gt"], st.session_state["ind_df"], st.session_state["snp_df"] = gt0, ind0, snp
+                            st.success(f"✅ {gt0.shape[0]} ind × {gt0.shape[1]} SNP")
+                            st.rerun()
+                        except Exception as e: st.error(f"Erreur : {e}")
+
+        # ▸ Axiom
+        elif fmt == "Axiom (TXT/GZ)":
+            ax_file = st.file_uploader("Fichier Axiom", type=["txt","csv","gz"], key="ax_up")
+            if ax_file:
+                ax_bytes = ax_file.read()
+                with st.expander("🔍 Preview Axiom"):
+                    for l in preview_lines(ax_bytes, 4): st.code(l[:200])
+                if st.button("▶️ Charger Axiom", type="primary", key="btn_load_ax"):
+                    with st.spinner("Parsing Axiom..."):
+                        try:
+                            names, gts, n_snps = parse_axiom(ax_bytes, ax_file.name)
+                            gt0, ind0, snp = axiom_to_pipeline(names, gts, n_snps)
+                            st.session_state["gt"], st.session_state["ind_df"], st.session_state["snp_df"] = gt0, ind0, snp
+                            st.success(f"✅ {gt0.shape[0]} ind × {gt0.shape[1]} SNP")
+                            st.rerun()
+                        except Exception as e: st.error(f"Erreur : {e}")
+
+        # ▸ MAP seul
+        elif fmt == "MAP seul (info)":
+            mf = st.file_uploader("Fichier .map", type=["map","txt","gz"], key="map_only_up")
+            if mf:
+                mb = mf.read()
+                st.json(diagnose_map(mb, mf.name))
+                with st.expander("Preview"):
+                    for l in preview_lines(mb, 5): st.code(l[:200])
+
+    # ───── Reset ─────
     if st.session_state.get("gt") is not None:
         st.markdown("---")
-        if st.button("🗑️ Réinitialiser"):
+        if st.button("🗑️ Réinitialiser les données", key="btn_reset"):
             for k in list(st.session_state.keys()):
                 if k not in ["gt", "ind_df", "snp_df"]: del st.session_state[k]
-            st.session_state["gt"] = None; st.rerun()
+            st.session_state["gt"] = None
+            st.session_state["ind_df"] = None
+            st.session_state["snp_df"] = None
+            st.rerun()
 
     st.markdown("---")
     st.markdown("### 🔬 Paramètres QC")
     qc_params = {
-        "geno": st.slider("geno", 0.0, 0.5, 0.05, 0.01), "mind": st.slider("mind", 0.0, 0.5, 0.10, 0.01),
-        "maf": st.slider("MAF min", 0.0, 0.5, 0.05, 0.01), "hwe": st.slider("HWE p", 0.0, 0.1, 0.001, 0.0001, format="%.4f"),
-        "hwe_pop": st.checkbox("HWE par pop", value=True), "hwe_min_n": st.number_input("HWE min n", 3, 100, 10),
-        "hwe_k": st.number_input("HWE k", 1, 8, 1), "het_sd": st.slider("Het ±SD", 1.0, 6.0, 3.0, 0.5),
+        "geno": st.slider("geno", 0.0, 0.5, 0.05, 0.01, key="p_geno"),
+        "mind": st.slider("mind", 0.0, 0.5, 0.10, 0.01, key="p_mind"),
+        "maf": st.slider("MAF min", 0.0, 0.5, 0.05, 0.01, key="p_maf"),
+        "hwe": st.slider("HWE p", 0.0, 0.1, 0.001, 0.0001, format="%.4f", key="p_hwe"),
+        "hwe_pop": st.checkbox("HWE par pop", value=True, key="p_hwep"),
+        "hwe_min_n": st.number_input("HWE min n", 3, 100, 10, key="p_hwen"),
+        "hwe_k": st.number_input("HWE k", 1, 8, 1, key="p_hwek"),
+        "het_sd": st.slider("Het ±SD", 1.0, 6.0, 3.0, 0.5, key="p_hetsd"),
     }
 
-gt = st.session_state.get("gt"); ind_df = st.session_state.get("ind_df"); snp_df = st.session_state.get("snp_df")
+# ═══════════════════════════════════════════════════════════════════════════
+# Extraction depuis session + guard
+# ═══════════════════════════════════════════════════════════════════════════
+gt = st.session_state.get("gt")
+ind_df = st.session_state.get("ind_df")
+snp_df = st.session_state.get("snp_df")
+
 if gt is None or ind_df is None or snp_df is None:
-    st.info("👈 **Chargez des données** dans la barre latérale.")
+    st.info("👈 **Chargez des données** dans la barre latérale (démo, PLINK PED+MAP, VCF, Axiom ou MAP seul).")
     st.stop()
 
+# ═══════════════════════════════════════════════════════════════════════════
+# TABS
+# ═══════════════════════════════════════════════════════════════════════════
 tab_home, tab_qc, tab_div, tab_struct, tab_ld, tab_sel, tab_gwas, tab_top, tab_annot, tab_export = st.tabs([
     "🏠 Accueil", "🧹 QC", "📊 Diversité", "🧬 Structure", "🔗 LD & Ne", "🎯 Sélection", "🧪 GWAS", "🎯 Top-N", "🧬 Annotation", "📤 Export"
 ])
@@ -2725,7 +2861,7 @@ with tab_home:
 
 with tab_qc:
     st.markdown("## 🧹 Contrôle qualité")
-    if st.button("▶️ Lancer QC & Filtres"):
+    if st.button("▶️ Lancer QC & Filtres", key="btn_qc"):
         with st.spinner("QC..."):
             try:
                 gt_f, ind_f, snp_f, qc_meta = apply_qc(gt, ind_df, snp_df, qc_params, autosomes, keep_autosomes=True, rem_out=True)
@@ -2757,7 +2893,7 @@ with tab_div:
     if "gt_filt" not in st.session_state: st.info("Lancez le QC.")
     else:
         gt_f = st.session_state["gt_filt"]; labels = st.session_state["ind_filt"]["FID"].astype(str).values
-        if st.button("▶️ Diversité (Ho, He, FIS, PIC, Shannon)"):
+        if st.button("▶️ Diversité (Ho, He, FIS, PIC, Shannon)", key="btn_div"):
             with st.spinner("Calcul..."): st.session_state["diversity"] = compute_diversity(gt_f, labels)
         if "diversity" in st.session_state:
             div_df = st.session_state["diversity"]; st.dataframe(div_df, use_container_width=True)
@@ -2775,7 +2911,7 @@ with tab_struct:
         gt_f = st.session_state["gt_filt"]; ind_f = st.session_state["ind_filt"]; snp_f = st.session_state["snp_filt"]; labels = ind_f["FID"].astype(str).values
         
         if "gt_pruned" not in st.session_state:
-            if st.button("▶️ LD pruning"):
+            if st.button("▶️ LD pruning", key="btn_prune"):
                 with st.spinner("Pruning..."):
                     keep = ld_pruning(gt_f, snp_f["CHR"].values, w=50, step=5, r2=0.2)
                     if keep.sum() < 5000: keep = ld_pruning(gt_f, snp_f["CHR"].values, w=100, step=10, r2=0.5)
@@ -2786,29 +2922,29 @@ with tab_struct:
             gt_p = st.session_state["gt_pruned"]; ind_p = st.session_state["ind_pruned"]; snp_p = st.session_state["snp_pruned"]; labels_p = ind_p["FID"].astype(str).values
             st.plotly_chart(plot_snp_map_before_after(st.session_state["snp_filt"], snp_p), use_container_width=True)
             
-            if st.button("▶️ PCA"): 
+            if st.button("▶️ PCA", key="btn_pca"): 
                 with st.spinner("PCA..."): st.session_state["pcs"], st.session_state["var"] = pca_analysis(gt_p, nc=10)
             if "pcs" in st.session_state:
                 st.plotly_chart(plot_pca(st.session_state["pcs"], st.session_state["var"], labels_p), use_container_width=True)
                 st.plotly_chart(plot_pca_variance(st.session_state["var"]), use_container_width=True)
                 
             st.markdown("### 🧬 Test de doublons / contamination (Matrice KING)")
-            if st.checkbox("Afficher la matrice KING"):
+            if st.checkbox("Afficher la matrice KING", key="chk_king"):
                 with st.spinner("Calcul..."):
                     K_mat = king_mat(gt_p)
                     fig_k = px.imshow(K_mat, color_continuous_scale="Bluered_r", title="Matrice d'apparentement (KING)", labels=dict(x="Individus", y="Individus", color="Kinship"))
                     fig_k.update_layout(template="plotly_white"); st.plotly_chart(fig_k, use_container_width=True)
                     
             st.markdown("### 🎨 ADMIXTURE / NMF")
-            K = st.slider("K", 2, 8, 4)
-            if st.button("▶️ ADMIXTURE"):
+            K = st.slider("K", 2, 8, 4, key="slider_K")
+            if st.button("▶️ ADMIXTURE", key="btn_adm"):
                 with st.spinner(f"K={K}..."): st.session_state["Q"], st.session_state["adm_meta"] = admixture_real_or_nmf(gt_p, ind_p, snp_p, K=K)
             if "Q" in st.session_state:
                 st.json(st.session_state["adm_meta"]); st.plotly_chart(plot_admixture(st.session_state["Q"], labels_p, K), use_container_width=True)
                 df_Q = pd.DataFrame(st.session_state["Q"], columns=[f"K{i+1}" for i in range(K)]); df_Q.insert(0, "IID", ind_p["IID"])
                 st.download_button("📥 Exporter la matrice Q", df_Q.to_csv(index=False).encode('utf-8'), "matrice_Q.csv", "text/csv")
                 
-            if st.button("▶️ UPGMA + bootstrap"):
+            if st.button("▶️ UPGMA + bootstrap", key="btn_upgma"):
                 with st.spinner("UPGMA..."): st.session_state["upgma"] = upgma_bootstrap(gt_p, snp_p, labels_p, n_boot=100)
             if "upgma" in st.session_state:
                 st.plotly_chart(plot_structure_dendrogram(st.session_state["upgma"]), use_container_width=True)
@@ -2819,12 +2955,12 @@ with tab_ld:
     if "gt_filt" not in st.session_state: st.info("Lancez le QC.")
     else:
         gt_f = st.session_state["gt_filt"]; snp_f = st.session_state["snp_filt"]; labels = st.session_state["ind_filt"]["FID"].astype(str).values
-        if st.button("▶️ LD decay"):
+        if st.button("▶️ LD decay", key="btn_ld"):
             with st.spinner("LD decay..."): st.session_state["ld_df"] = ld_decay(gt_f, snp_f, max_kb=1000, max_snp=20000)
         if "ld_df" in st.session_state: st.plotly_chart(plot_ld_decay(st.session_state["ld_df"]), use_container_width=True)
 
         st.markdown("### 📈 Ne par population")
-        if st.button("▶️ Ne (8 populations)"):
+        if st.button("▶️ Ne (8 populations)", key="btn_ne"):
             with st.spinner("Ne..."): st.session_state["ne_res"] = ne_all_populations(gt_f, snp_f, labels)
         if "ne_res" in st.session_state:
             st.plotly_chart(plot_ne_curves(st.session_state["ne_res"]), use_container_width=True)
@@ -2837,9 +2973,8 @@ with tab_ld:
             st.dataframe(pd.DataFrame(rows), use_container_width=True)
 
         st.markdown("### ROH / FROH")
-        if st.button("▶️ ROH"):
-            with st.spinner("ROH..."):
-                st.session_state["roh_df"], st.session_state["froh"] = detect_roh(gt_f, snp_f["CHR"].values, snp_f["BP"].values, ars)
+        if st.button("▶️ ROH", key="btn_roh"):
+            with st.spinner("ROH..."): st.session_state["roh_df"], st.session_state["froh"] = detect_roh(gt_f, snp_f["CHR"].values, snp_f["BP"].values, ars)
         if "froh" in st.session_state: st.plotly_chart(plot_froh(st.session_state["froh"], st.session_state["ind_filt"]["IID"].tolist()), use_container_width=True)
 
 with tab_sel:
@@ -2847,28 +2982,28 @@ with tab_sel:
     if "gt_filt" not in st.session_state: st.info("Lancez le QC.")
     else:
         gt_f = st.session_state["gt_filt"]; snp_f = st.session_state["snp_filt"]; labels = st.session_state["ind_filt"]["FID"].astype(str).values
-        if st.button("▶️ FST global + pairwise"):
+        if st.button("▶️ FST global + pairwise", key="btn_fst"):
             with st.spinner("FST..."):
                 st.session_state["fst_global"] = fst_global_wc(gt_f, labels); st.session_state["fst_M"], st.session_state["fst_pops"] = fst_pairwise(gt_f, labels)
         if "fst_M" in st.session_state: st.plotly_chart(plot_fst_heatmap(st.session_state["fst_M"], st.session_state["fst_pops"]), use_container_width=True)
         
-        if st.button("▶️ FST fenêtré"):
+        if st.button("▶️ FST fenêtré", key="btn_fstw"):
             with st.spinner("FST fenêtré..."): st.session_state["win_fst"] = detect_outliers(windowed_fst(gt_f, snp_f, labels, w=50, step=25), z_thr=3.0)
         if "win_fst" in st.session_state: st.plotly_chart(plot_manhattan_fst(st.session_state["win_fst"]), use_container_width=True)
         
         st.markdown("### 📉 Tajima's D")
-        if st.button("▶️ Tajima's D"):
+        if st.button("▶️ Tajima's D", key="btn_taj"):
             with st.spinner("Tajima..."): st.session_state["tajima_global"] = tajimas_global_per_pop(gt_f, labels); st.session_state["tajima_scan"] = tajimas_scan(gt_f, snp_f, w=25, step=10)
         if "tajima_global" in st.session_state:
             st.dataframe(st.session_state["tajima_global"], use_container_width=True); st.plotly_chart(plot_tajima_scan(st.session_state["tajima_scan"]), use_container_width=True)
             
         st.markdown("### 📈 iHS")
-        if st.button("▶️ iHS"):
+        if st.button("▶️ iHS", key="btn_ihs"):
             with st.spinner("iHS..."): st.session_state["ihs"] = compute_ihs(gt_f, snp_f)
         if "ihs" in st.session_state: st.plotly_chart(plot_ihs_manhattan(st.session_state["ihs"]), use_container_width=True)
         
         st.markdown("### 🎯 CSS (Composite Selection Score)")
-        if st.button("▶️ CSS"):
+        if st.button("▶️ CSS", key="btn_css"):
             with st.spinner("CSS..."): st.session_state["css_df"] = composite_score(gt_f, snp_f, labels)
         if "css_df" in st.session_state: st.plotly_chart(plot_css_top(st.session_state["css_df"], n=20), use_container_width=True)
 
@@ -2876,11 +3011,11 @@ with tab_gwas:
     st.markdown("## 🧪 GWAS")
     if "gt_filt" not in st.session_state: st.info("Lancez le QC.")
     else:
-        pheno_file = st.file_uploader("Phénotype (IID + trait)", type=["csv","txt","tsv"])
+        pheno_file = st.file_uploader("Phénotype (IID + trait)", type=["csv","txt","tsv"], key="pheno_up")
         if pheno_file:
             pheno_df = load_pheno(pheno_file.read(), pheno_file.name); st.dataframe(pheno_df.head())
             trait = st.selectbox("Trait", [c for c in pheno_df.columns if c not in ("IID","id","ID","Animal","animal")])
-            if st.button("▶️ Lancer GWAS"):
+            if st.button("▶️ Lancer GWAS", key="btn_gwas"):
                 with st.spinner("GWAS..."):
                     merged, _ = match_pheno(st.session_state["ind_filt"], pheno_df); Y = merged[trait].astype(float).values
                     res = run_gwas(st.session_state["gt_filt"], Y, grm_vanraden(st.session_state["gt_filt"]), covs=None, maf_min=0.05, use_lmm=True, is_bin=False)
@@ -2899,10 +3034,10 @@ with tab_top:
 
 with tab_annot:
     st.markdown("## 🧬 Annotation")
-    gff_file = st.file_uploader("GFF3 (optionnel)", type=["gff","gff3","txt","gz"])
+    gff_file = st.file_uploader("GFF3 (optionnel)", type=["gff","gff3","txt","gz"], key="gff_up")
     if gff_file: st.session_state["gff"] = load_gff(gff_file.read()); st.success(f"✅ {len(st.session_state['gff'])} gènes chargés")
     
-    if st.button("▶️ VEP sur Top-20") and "css_df" in st.session_state:
+    if st.button("▶️ VEP sur Top-20", key="btn_vep") and "css_df" in st.session_state:
         top = st.session_state["css_df"].head(20); snp_f = st.session_state.get("snp_filt", st.session_state.get("snp_df"))
         variants = []
         for _, row in top.iterrows():
@@ -2937,11 +3072,11 @@ with tab_export:
             if res.get("Ne_df") is not None and not res["Ne_df"].empty: export_dict[f"Ne_{pop}.csv"] = res["Ne_df"]
 
     if export_dict:
-        st.download_button("📦 Télécharger le ZIP", build_zip_export(export_dict), "helixa_v25_results.zip", "application/zip")
+        st.download_button("📦 Télécharger le ZIP", build_zip_export(export_dict), "helixa_v25_results.zip", "application/zip", key="dl_zip")
     
     st.markdown("### 📝 Journal d'analyse (Métadonnées)")
     log_meta = {"Date": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M"), "Version": "Helixa v25.0", "Espece": species, "SNP_QC": st.session_state["gt_filt"].shape[1], "SNP_Pruning": st.session_state.get("gt_pruned", np.zeros((0,0))).shape[1], "Logiciels": "Python 3, Streamlit, scikit-learn, scipy"}
     st.json(log_meta)
-    st.download_button("📥 Télécharger le journal (JSON)", json.dumps(log_meta, indent=4).encode('utf-8'), "journal_analyse.json", "application/json")
+    st.download_button("📥 Télécharger le journal (JSON)", json.dumps(log_meta, indent=4).encode('utf-8'), "journal_analyse.json", "application/json", key="dl_log")
 
 st.markdown('<hr style="border-color:#333;margin-top:40px;"><div style="text-align:center;color:#666;font-size:13px;">🧬 Helixa v25.0</div>', unsafe_allow_html=True)
