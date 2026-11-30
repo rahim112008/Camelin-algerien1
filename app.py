@@ -1268,24 +1268,17 @@ def _ehh_decay(haps, core_idx, positions, flank="right", max_bp=1e6):
 
 @cache_data
 def compute_ihs(gt, snp_df, min_maf=0.05, max_extend_kb=500):
-    """
-    iHS simplifié basé sur EHH (pseudo-haplotypes).
-    Pour données non phasées : génotype 0 → (0,0), 1 → (0,1), 2 → (1,1).
-    Standardisation par bins de MAF.
-    """
     snp = snp_df.reset_index(drop=True).copy()
     gt_s, snp = _sorted_snps(gt, snp)
     n_ind, n_snp = gt_s.shape
     if n_snp < 20:
         return pd.DataFrame()
     haps = np.zeros((2 * n_ind, n_snp), dtype=np.int8)
-    # Pseudo-phase
     gt_clean = np.nan_to_num(gt_s, nan=0)
     haps[0::2] = np.where(gt_clean == 2, 1, 0).astype(np.int8)
     haps[1::2] = np.where(gt_clean >= 1, 1, 0).astype(np.int8)
     maf_arr = maf(gt_s)
-    valid_snp = np.where((maf_arr >= min_maf) & (maf_arr <= 1 - min_maf) &
-                         np.isfinite(maf_arr))[0]
+    valid_snp = np.where((maf_arr >= min_maf) & (maf_arr <= 1 - min_maf) & np.isfinite(maf_arr))[0]
     results = []
     chr_vals = snp["CHR"].astype(str).values
     bp_vals = snp["BP"].values.astype(float)
@@ -1298,25 +1291,22 @@ def compute_ihs(gt, snp_df, min_maf=0.05, max_extend_kb=500):
         loc_positions = bp_vals[loc_idx]
         local_core = j - start
         loc_haps = haps[:, loc_idx]
-        dr, ehh_r = _ehh_decay(loc_haps, local_core, loc_positions,
-                                "right", max_extend_kb * 1000)
-        dl, ehh_l = _ehh_decay(loc_haps, local_core, loc_positions,
-                                "left", max_extend_kb * 1000)
+        dr, ehh_r = _ehh_decay(loc_haps, local_core, loc_positions, "right", max_extend_kb * 1000)
+        dl, ehh_l = _ehh_decay(loc_haps, local_core, loc_positions, "left", max_extend_kb * 1000)
         if len(dr) < 3 or len(dl) < 3:
             continue
+        # CORRECTION ICI : np.trapezoid au lieu de np.trapz
         iHH_r = float(np.trapezoid(ehh_r, dr))
         iHH_l = float(np.trapezoid(ehh_l, dl))
         if iHH_r > 0 and iHH_l > 0:
             ihs = np.log(iHH_r / iHH_l)
-            results.append({"SNP": snp["SNP"].iloc[j], "CHR": str(chr_j),
-                            "BP": int(bp_vals[j]), "MAF": float(maf_arr[j]),
-                            "iHS": float(ihs),
+            results.append({"SNP": snp["SNP"].iloc[j], "CHR": str(chr_j), "BP": int(bp_vals[j]),
+                            "MAF": float(maf_arr[j]), "iHS": float(ihs),
                             "iHH_right": iHH_r, "iHH_left": iHH_l})
     df = pd.DataFrame(results)
     if df.empty:
         return df
-    df["MAF_bin"] = pd.cut(df["MAF"], bins=[0.05, 0.1, 0.2, 0.3, 0.4, 0.5],
-                          include_lowest=True)
+    df["MAF_bin"] = pd.cut(df["MAF"], bins=[0.05, 0.1, 0.2, 0.3, 0.4, 0.5], include_lowest=True)
     df["iHS_std"] = df.groupby("MAF_bin", observed=True)["iHS"].transform(
         lambda x: (x - x.mean()) / x.std() if x.std() > 1e-9 else 0.0
     )
