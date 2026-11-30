@@ -439,16 +439,14 @@ def parse_map(b):
     return df
 
 def parse_ped(b, n_map=None):
-    lines = [l for l in _rt(b).splitlines() if l.strip()]
-    if not lines:
-        raise ValueError(".ped vide")
-    first = _split_line(lines[0])
-    is_hdr = first and first[0].lower() in ("fid","sample","sample_id","sampleid","iid","animal","id","family","individual")
-    if is_hdr:
-        lines = lines[1:]
-    if not lines:
-        raise ValueError(".ped vide après en-tête")
+    lines = [l for l in _rt(b).splitlines() if l.strip() and not l.startswith("#")]
+    if not lines: raise ValueError(".ped vide")
     fd = _split_line(lines[0])
+    
+    # SÉCURITÉ : Rejeter si c'est un fichier Axiom ou MAP
+    if len(fd) >= 4 and "." in fd[2]:
+        raise ValueError("Ce fichier ressemble à un fichier .map ou Axiom (colonne 3 avec un point). Veuillez charger le bon fichier .ped (génotypes A/C/G/T ou 0/1/2).")
+
     is_plink = False
     if len(fd) >= 6:
         try:
@@ -463,7 +461,8 @@ def parse_ped(b, n_map=None):
         n_ped = (len(fd) - 1) // 2
         start, id_i, fid_c = 1, 0, None
     if n_ped < 1:
-        raise ValueError(f"Colonnes: {len(fd)}")
+        raise ValueError(f"Format invalide. Colonnes détectées : {len(fd)}")
+    # ... (le reste de la fonction reste identique)
     n = n_ped if n_map is None else min(n_map, n_ped)
     ec = start + 2 * n
     fids, iids, a2i, rows = [], [], {}, []
