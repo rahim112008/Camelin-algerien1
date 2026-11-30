@@ -2941,7 +2941,9 @@ with tab_struct:
                 with st.spinner(f"K={K}..."): st.session_state["Q"], st.session_state["adm_meta"] = admixture_real_or_nmf(gt_p, ind_p, snp_p, K=K)
             if "Q" in st.session_state:
                 st.json(st.session_state["adm_meta"]); st.plotly_chart(plot_admixture(st.session_state["Q"], labels_p, K), use_container_width=True)
-                df_Q = pd.DataFrame(st.session_state["Q"], columns=[f"K{i+1}" for i in range(K)]); df_Q.insert(0, "IID", ind_p["IID"])
+                df_Q = pd.DataFrame(st.session_state["Q"], columns=[f"K{i+1}" for i in range(K)])
+                df_Q.insert(0, "IID", ind_p["IID"])
+                df_Q.insert(0, "Population", ind_p["FID"]) # <--- Ajout de la population
                 st.download_button("📥 Exporter la matrice Q", df_Q.to_csv(index=False).encode('utf-8'), "matrice_Q.csv", "text/csv")
                 
             if st.button("▶️ UPGMA + bootstrap", key="btn_upgma"):
