@@ -837,7 +837,6 @@ def shannon_entropy(freq_a, freq_b):
 
 @cache_data
 def compute_diversity(gt, labels):
-    """Diversité par population avec Fis corrigé et Shannon index."""
     labels = np.asarray(labels).astype(str)
     rows = []
     for p in np.unique(labels):
@@ -859,17 +858,17 @@ def compute_diversity(gt, labels):
         he = float(np.mean(he_snp))
         ho = float(np.nanmean(ho_snp_v))
         pic = float(np.mean(1 - (f**2 + q**2) - 2 * (f**2) * (q**2)))
-        # Fis par SNP moyen
-        with np.errstate(invalid="ignore", divide="ignore"):
-            fis_snp = 1.0 - ho_snp_v / he_snp
-        fis = float(np.nanmean(fis_snp[np.isfinite(fis_snp)])) if np.isfinite(fis_snp).any() else 0.0
+        
+        # Formule corrigée exacte demandée par le professeur : FIS = 1 - Ho/He
+        fis = 1.0 - (ho / he) if he > 0 else 0.0
+        
         # Shannon
         shannon = shannon_entropy(f, q)
         rows.append({
             "Population": p, "N": int(sub.shape[0]),
             "H_Observee (Ho)": round(ho, 4),
             "H_Attendue (He)": round(he, 4),
-            "Fis (Consanguinité)": round(fis, 4),
+            "FIS": round(fis, 4), # <--- Nommé FIS
             "PIC": round(pic, 4),
             "Shannon_H": round(shannon, 4),
             "MAF_moyenne": round(float(np.mean(np.minimum(f, q))), 4),
